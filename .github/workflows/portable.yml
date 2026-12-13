@@ -1,6 +1,6 @@
 name: Portable
 
-# A portable copy of this branch for Windows x64, as a zip in the run's artifacts (Actions > Portable > the run > Artifacts).
+# A portable copy of this branch for Windows x64 and for Windows on ARM (ARM64), each a zip in the run's artifacts (Actions > Portable > the run > Artifacts).
 # Runs on every push to the branches below and by hand (Actions > Portable > Run workflow).
 #
 # Not Velopack's portable zip (release.yml): that one updates itself from the GitHub releases of gelenmedya/rustyfiles, which
@@ -18,8 +18,23 @@ on:
   workflow_dispatch:
 
 jobs:
+  # x64 and ARM64 side by side on two runners, as release.yml builds them; ARM64 is cross-compiled on the x64 runner (ring needs
+  # clang for it, and the runner image has LLVM on its PATH)
   portable:
+    name: portable (${{ matrix.arch }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            rust-target: x86_64-pc-windows-msvc
+            target-args: ""
+            out: target/release
+          - arch: arm64
+            rust-target: aarch64-pc-windows-msvc
+            target-args: --target aarch64-pc-windows-msvc
+            out: target/aarch64-pc-windows-msvc/release
     steps:
       - uses: actions/checkout@v4
       - name: Rust
@@ -27,31 +42,32 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: stable
+          targets: ${{ matrix.rust-target }}
       - name: Build cache
         # v2, pinned to its commit
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: portable-x64
+          shared-key: portable-${{ matrix.arch }}
       - name: Build
         # (the same programs as a release, less the launcher, which only starts Velopack's Update.exe)
-        run: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate
+        run: cargo build --release --locked ${{ matrix.target-args }} -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate
       - name: Assemble the portable folder
         shell: pwsh
         run: |
           $root = 'rustyfiles-portable'
           New-Item -ItemType Directory "$root/current" -Force | Out-Null
-          $a = 'target/release'
+          $a = '${{ matrix.out }}'
           Copy-Item "$a/rustyfiles.exe", "$a/directlook.exe", "$a/rustyfiles-shellguard.exe", "$a/rustyfiles-elevated.exe", "$a/rustyfiles_dialog.dll", LICENSE "$root/current"
           New-Item -ItemType File "$root/.portable" -Force | Out-Null
           Set-Content -Encoding ascii "$root/rustyfiles.cmd" "@start `"`" `"%~dp0current\rustyfiles.exe`" %*"
           $sha = '${{ github.sha }}'.Substring(0, 7)
-          Set-Content -Encoding utf8 "$root/BUILD.txt" "rustyfiles portable, branch ${{ github.ref_name }}, commit $sha"
+          Set-Content -Encoding utf8 "$root/BUILD.txt" "rustyfiles portable (${{ matrix.arch }}), branch ${{ github.ref_name }}, commit $sha"
           Get-ChildItem -Recurse $root | Select-Object FullName, Length | Format-Table -AutoSize
       - name: Upload
         # v7.0.2, pinned to its commit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rustyfiles-portable-x64
+          name: rustyfiles-portable-${{ matrix.arch }}
           path: rustyfiles-portable
           include-hidden-files: true
           if-no-files-found: error
