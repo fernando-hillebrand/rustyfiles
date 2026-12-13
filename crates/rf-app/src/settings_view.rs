@@ -1077,6 +1077,7 @@ fn toolbar_icon_of(key: &str) -> L {
         "selectnone" => L::Square,
         "invertsel" => L::ArrowLeftRight,
         "selectsame" => L::Files,
+        "nas" => L::Server,
         "compress" => L::Archive,
         "extract" => L::FolderOutput,
         "more" => L::Ellipsis,
@@ -2232,13 +2233,14 @@ fn hidden_drives_card(p: &Palette, s: &Settings) -> AnyElement {
 /// The More menu's commands, each a button that leaves it out of the menu or brings it back (issue 406: a command switched off on the
 /// bar falls into More, as it always did; this is for the ones not wanted anywhere). Exit has its own switch above.
 fn more_hidden_row(p: &Palette, bar_hidden: &[String]) -> AnyElement {
-    const MORE: [(&str, &str); 8] = [
+    const MORE: [(&str, &str); 9] = [
         ("undo", "Geri al"),
         ("redo", "Yinele"),
         ("selectall", "Tümünü seç"),
         ("selectnone", "Hiçbirini seçme"),
         ("invertsel", "Seçimi tersine çevir"),
         ("selectsame", "Aynı türdekileri seç"),
+        ("nas", "NAS'a bağlan…"),
         ("props", "Özellikler"),
         ("settings", "Ayarlar"),
     ];

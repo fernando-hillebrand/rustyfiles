@@ -94,6 +94,7 @@ gpui_kit::actions!(
         ViewPhotos,
         Undo,
         MapNetworkDrive,
+        ConnectNas,
         RestartApp,
         SaveSession,
         DisconnectNetworkDrive,

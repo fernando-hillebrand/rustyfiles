@@ -3176,4 +3176,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Ayrıca Dock, Başlat ve masaüstü", "Plus the Dock, Start and desktop"),
     ("Explorer hiç başlamaz", "Explorer doesn't start"),
     ("Anahtarlar bir moda uymuyor", "The switches match no mode"),
+    ("NAS'a bağlan…", "Connect to NAS…"),
+    ("NAS'a bağlan", "Connect to NAS"),
+    ("NAS'ın adresini ve paylaşılan klasörünü yazın, örneğin \\\\nas\\medya, \\\\192.168.1.20\\yedek ya da smb://nas/medya. Bağlantı Windows'un SMB istemcisiyle kurulur; NAS bir ad ve parola isterse Windows sorar. Bağlanan klasör kenar çubuğunda Sürücüler bölümünde kalır.", "Type the NAS's address and shared folder, for example \\\\nas\\media, \\\\192.168.1.20\\backup or smb://nas/media. The connection is made with Windows' SMB client; if the NAS wants a name and password, Windows asks for them. The connected folder stays in the sidebar's Drives section."),
+    ("Sunucuyu ve paylaşılan klasörü yazın: \\\\nas\\paylaşım", "Type the server and the shared folder: \\\\nas\\share"),
+    ("NAS'a bağlanılamadı:", "Could not connect to the NAS:"),
 ];
