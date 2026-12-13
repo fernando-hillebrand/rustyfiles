@@ -96,6 +96,8 @@ fn commands() -> Vec<Cmd> {
         cmd!("Boyuta göre sırala, en küçük önce", "", L::ArrowUpDown, SortSizeSmallestFirst),
         cmd!("Çift panel aç/kapat", "Ctrl+Shift+D", L::Columns2, ToggleDualPane),
         cmd!("Panel değiştir", "F6", L::ArrowLeftRight, SwitchPane),
+        cmd!("Commander görünümü", "", L::Columns2, ToggleCommanderView),
+        cmd!("Görüntüle", "", L::Eye, ViewFile),
         cmd!("Panelleri karşılaştır", "Shift+F2", L::GitCompareArrows, ComparePanes),
         cmd!("Panellerin içeriklerini de karşılaştır", "", L::FileDiff, CompareContents),
         cmd!("Farklı olanları seç", "", L::ListChecks, SelectCompareDifferences),

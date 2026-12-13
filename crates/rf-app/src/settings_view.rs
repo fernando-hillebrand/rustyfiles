@@ -1947,6 +1947,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
 
     part_at(v.len(), Sub::TwinPane);
     v.push(section(p, t!("Çift bölme")));
+    v.push(card(
+        p,
+        L::Columns2,
+        t!("Commander görünümü"),
+        Some(t!("Her sekme iki bölmeyle açılır, listenin altında işlev tuşları çubuğu durur ve işlev tuşları klasik iki panelli dosya yöneticilerindeki gibi çalışır: F3 görüntüle, F4 düzenle, F5 diğer bölmeye kopyala, F6 taşı, Shift+F6 yeniden adlandır, F7 yeni klasör, F8 sil, Tab diğer bölme. Yenilemek için Ctrl+R.")),
+        sw("commander-view", p, s.commander_view, |s, v| s.commander_view = v),
+    ));
     v.push(card(p, L::Columns2, t!("Yeni sekmeleri çift bölmeyle aç"), None, sw("dual-new", p, s.dual_pane_new_tabs, |s, v| s.dual_pane_new_tabs = v)));
     {
         use crate::settings::DualPaneClose as C;

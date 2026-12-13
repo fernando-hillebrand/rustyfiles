@@ -76,6 +76,11 @@ gpui_kit::actions!(
         TogglePreview,
         ToggleSidebar,
         ToggleDualPane,
+        /// The Commander view on or off: two panes, the function key bar and the function keys of the orthodox file managers
+        /// (`commander.rs`).
+        ToggleCommanderView,
+        /// The selected file in DirectLook, F3 in the Commander view (`commander.rs`).
+        ViewFile,
         SwitchPane,
         /// The two panes' folders compared: what one lacks, what is newer, what differs (Shift+F2, as in Total Commander).
         ComparePanes,
@@ -433,6 +438,16 @@ fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-h", ToggleHidden, None),
         KeyBinding::new("ctrl-shift-`", OpenTerminal, None),
     ]);
+    // the Commander view's function keys, in the file list over the built-in ones (bound later in the same context: they win), and
+    // only while it is on; turning it on or off binds everything anew (`lib.rs`)
+    if cx.global::<crate::settings::Settings>().commander_view {
+        let ctx = KeyBindingContextPredicate::parse(FOLDER_CTX).ok().map(std::rc::Rc::new);
+        let keys: Vec<KeyBinding> = crate::commander::keys()
+            .into_iter()
+            .filter_map(|(keys, action)| KeyBinding::load(keys, action, ctx.clone(), false, None, cx).ok())
+            .collect();
+        bind_defaults(cx, keys);
+    }
     bind_layout_shifted(cx);
 }
 

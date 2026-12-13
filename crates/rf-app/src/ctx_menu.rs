@@ -1237,6 +1237,10 @@ impl FolderView {
                     );
                 }
                 v.push(Item::action(t!("Raf"), icon(L::Inbox), |w, cx| w.dispatch_action(Box::new(crate::actions::ToggleShelf), cx)).checked(shelf));
+                v.push(
+                    Item::action(t!("Commander görünümü"), icon(L::Columns2), |w, cx| w.dispatch_action(Box::new(crate::actions::ToggleCommanderView), cx))
+                        .checked(cx.global::<crate::settings::Settings>().commander_view),
+                );
                 v
             }
         };

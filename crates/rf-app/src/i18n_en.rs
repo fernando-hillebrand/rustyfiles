@@ -3184,6 +3184,11 @@ pub const EN: &[(&str, &str)] = &[
     ("Ağ paylaşımlarında aynı anda kopyalanan dosya", "Files copied at once on network shares"),
     ("NAS'a veya NAS'tan kopyalarken aynı anda kaç dosya gönderilir. Otomatik ikidir: dönen diskli bir NAS için en iyisi. SSD'li ya da 10 GbE'deki bir NAS daha fazlasıyla bağlantıyı doldurur.", "How many files are sent at once when copying to or from a NAS. Automatic is two: the best for a NAS on spinning disks. A NAS on SSDs or on 10 GbE fills the link with more."),
     ("Otomatik (2)", "Automatic (2)"),
+    ("Commander görünümü", "Commander view"),
+    ("Görüntüle", "View"),
+    ("Düzenle", "Edit"),
+    ("Taşı", "Move"),
+    ("Her sekme iki bölmeyle açılır, listenin altında işlev tuşları çubuğu durur ve işlev tuşları klasik iki panelli dosya yöneticilerindeki gibi çalışır: F3 görüntüle, F4 düzenle, F5 diğer bölmeye kopyala, F6 taşı, Shift+F6 yeniden adlandır, F7 yeni klasör, F8 sil, Tab diğer bölme. Yenilemek için Ctrl+R.", "Every tab opens with two panes, a function key bar sits under the list, and the function keys work as in the classic two-panel file managers: F3 view, F4 edit, F5 copy to the other pane, F6 move, Shift+F6 rename, F7 new folder, F8 delete, Tab the other pane. Ctrl+R refreshes."),
     ("Ağ kopyalarında SMB sıkıştırması", "SMB compression for network copies"),
     ("NAS'a veya NAS'tan kopyalanan veriler ağda sıkıştırılarak gönderilir. Yavaş bağlantılarda (Wi-Fi, VPN) sıkıştırılabilen dosyalarla hızlandırır; fotoğraf ve videoda kazanç olmaz. Windows 11 gerekir ve NAS'ın desteklemesi gerekir.", "Data copied to or from a NAS is compressed on the network. It speeds up slow links (Wi-Fi, VPN) with files that compress; photos and videos gain nothing. Needs Windows 11, and the NAS has to support it."),
 ];
