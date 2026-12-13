@@ -536,6 +536,7 @@ fn copy_file(src: &Path, dst: &Path, size: u64, run: &Run, restart: bool) -> win
     if copies_restartably(run.restartable, size, src, dst) {
         flags |= COPY_FILE_RESTARTABLE.0;
     }
+    flags |= compression_flag(src, dst);
     let ctx = FileCtx { run, name: src, sent: Cell::new(0) };
     let params = COPYFILE2_EXTENDED_PARAMETERS {
         dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
@@ -590,6 +591,32 @@ fn copy_or_resume(j: &Job, to: &Path, run: &Run) -> windows::core::Result<()> {
         }
     }
     copy_file(&j.src, to, j.size, run, false)
+}
+
+/// How many files at once to or from a network share (a NAS) when the user chose it (Settings › Copying); 0: automatic, two.
+static NETWORK_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Whether copies to or from a network share ask SMB to compress what goes over the wire (Settings › Copying).
+static SMB_COMPRESSION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the network share settings (the app, before each transfer): `threads` files at once (0: automatic) and SMB compression.
+///
+/// WHY: two at once suits a NAS on spinning disks (issue 679), but holds back one on SSDs or behind 10 GbE, where more files in
+/// flight fill the link; and compression pays on a slow link (Wi-Fi, VPN) with data that compresses. Neither can be told from here,
+/// so the user chooses.
+pub fn set_network_tuning(threads: usize, compression: bool) {
+    NETWORK_THREADS.store(threads.min(16), std::sync::atomic::Ordering::Relaxed);
+    SMB_COMPRESSION.store(compression, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The flag that asks SMB to compress a copy, when it is asked for and the copy goes over the network: Windows 11 and Server 2022
+/// (build 22000) on; an older Windows does not know the flag, and SMB itself leaves it unused when the server cannot compress.
+fn compression_flag(src: &Path, dst: &Path) -> u32 {
+    let wanted = SMB_COMPRESSION.load(std::sync::atomic::Ordering::Relaxed);
+    if wanted && crate::osver::build() >= 22000 && (crate::drives::is_network_path(src) || crate::drives::is_network_path(dst)) {
+        windows::Win32::Storage::FileSystem::COPY_FILE_REQUEST_COMPRESSED_TRAFFIC.0
+    } else {
+        0
+    }
 }
 
 /// Whether a copy into a WSL distribution drops the download mark Windows writes beside it (Settings > Files & folders). Set by
@@ -1355,10 +1382,17 @@ pub fn threads_for_kind(kind: crate::drives::DiskKind, cores: usize) -> usize {
     use crate::drives::DiskKind::*;
     match kind {
         Hdd => 1,
-        UsbStick | Network | Unknown => 2,
+        UsbStick | Unknown => 2,
+        // (the user's choice, Settings › Copying; automatic: two)
+        Network => network_threads(NETWORK_THREADS.load(std::sync::atomic::Ordering::Relaxed)),
         SataSsd => cores.clamp(4, 8),
         NvmeSsd | DramlessSsd => cores.clamp(4, 16),
     }
+}
+
+/// Files at once on a network share for the user's choice (0: automatic, two; at most 16, as on an NVMe SSD).
+fn network_threads(chosen: usize) -> usize {
+    if chosen == 0 { 2 } else { chosen.min(16) }
 }
 
 /// Parallel copies pay off on SSDs. A spinning disk on either side copies ONE file at a time: two at once already make its head
@@ -1468,6 +1502,10 @@ mod tests {
         assert_eq!(super::threads_for_kind(SataSsd, 32), 8);
         assert_eq!(super::threads_for_kind(NvmeSsd, 32), 16);
         assert_eq!(super::threads_for_kind(DramlessSsd, 2), 4);
+        // a network share: two unless the user chose (Settings › Copying)
+        assert_eq!(super::network_threads(0), 2);
+        assert_eq!(super::network_threads(8), 8);
+        assert_eq!(super::network_threads(64), 16);
         // a kind chosen by hand wins over what Windows says
         super::set_disk_overrides(vec![("Q:".into(), Hdd)]);
         assert_eq!(super::kind_for(std::path::Path::new(r"q:\x\y")), Hdd);

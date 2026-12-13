@@ -1047,6 +1047,10 @@ pub struct Settings {
     pub sessions_in_this_window: bool,
     /// New tabs start split in two panes.
     pub dual_pane_new_tabs: bool,
+    /// The Commander view (`commander.rs`): every new tab in two panes with their paths shown, the function key bar under the list
+    /// and the function keys of the orthodox file managers (F5 copy, F6 move, F7 new folder, F8 delete, Tab the other pane). Off
+    /// by default: it changes what F5, F6 and Tab do.
+    pub commander_view: bool,
     /// With `dual_pane_new_tabs` on: a file another program asks to be shown in its folder ("Show in folder" in a browser's
     /// downloads) opens in a single pane, where its selection is easy to see (off). Discussion 1244.
     pub reveal_single_pane: bool,
@@ -1304,6 +1308,12 @@ pub struct Settings {
     pub wsl_drop_zone: bool,
     /// Copy speed limit in MB/s (0 = none).
     pub copy_speed_limit: u32,
+    /// Files copied at once to or from a network share (a NAS); 0: automatic (two, for a NAS on spinning disks, issue 679). More
+    /// fill a fast link to a NAS on SSDs.
+    pub network_copy_threads: u8,
+    /// Copies to or from a network share ask SMB to compress what goes over the wire (Windows 11; the NAS has to support it). Pays
+    /// on a slow link with data that compresses, costs processor time otherwise: off by default.
+    pub smb_compression: bool,
     /// Where a running operation's progress is shown (see [`TransferProgress`]).
     pub transfer_progress: TransferProgress,
     /// Finished operations leave the Status Center this many hours after they ended; 0: they stay until cleared (discussion 700).
@@ -1848,6 +1858,7 @@ impl Default for Settings {
             launch_in_new_window: false,
             sessions_in_this_window: false,
             dual_pane_new_tabs: false,
+            commander_view: false,
             reveal_single_pane: false,
             dual_pane_close: DualPaneClose::Right,
             dual_pane_vertical: true,
@@ -1959,6 +1970,8 @@ impl Default for Settings {
             copy_verify: CopyVerify::Off,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
+            network_copy_threads: 0,
+            smb_compression: false,
             status_clear_hours: 0,
             transfer_progress: TransferProgress::StatusBar,
             thumb_cache_mb: None,

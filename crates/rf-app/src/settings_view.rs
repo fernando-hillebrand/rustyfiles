@@ -1077,6 +1077,7 @@ fn toolbar_icon_of(key: &str) -> L {
         "selectnone" => L::Square,
         "invertsel" => L::ArrowLeftRight,
         "selectsame" => L::Files,
+        "nas" => L::Server,
         "compress" => L::Archive,
         "extract" => L::FolderOutput,
         "more" => L::Ellipsis,
@@ -1946,6 +1947,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
 
     part_at(v.len(), Sub::TwinPane);
     v.push(section(p, t!("Çift bölme")));
+    v.push(card(
+        p,
+        L::Columns2,
+        t!("Commander görünümü"),
+        Some(t!("Her sekme iki bölmeyle açılır, listenin altında işlev tuşları çubuğu durur ve işlev tuşları klasik iki panelli dosya yöneticilerindeki gibi çalışır: F3 görüntüle, F4 düzenle, F5 diğer bölmeye kopyala, F6 taşı, Shift+F6 yeniden adlandır, F7 yeni klasör, F8 sil, Tab diğer bölme. Yenilemek için Ctrl+R.")),
+        sw("commander-view", p, s.commander_view, |s, v| s.commander_view = v),
+    ));
     v.push(card(p, L::Columns2, t!("Yeni sekmeleri çift bölmeyle aç"), None, sw("dual-new", p, s.dual_pane_new_tabs, |s, v| s.dual_pane_new_tabs = v)));
     {
         use crate::settings::DualPaneClose as C;
@@ -2232,13 +2240,14 @@ fn hidden_drives_card(p: &Palette, s: &Settings) -> AnyElement {
 /// The More menu's commands, each a button that leaves it out of the menu or brings it back (issue 406: a command switched off on the
 /// bar falls into More, as it always did; this is for the ones not wanted anywhere). Exit has its own switch above.
 fn more_hidden_row(p: &Palette, bar_hidden: &[String]) -> AnyElement {
-    const MORE: [(&str, &str); 8] = [
+    const MORE: [(&str, &str); 9] = [
         ("undo", "Geri al"),
         ("redo", "Yinele"),
         ("selectall", "Tümünü seç"),
         ("selectnone", "Hiçbirini seçme"),
         ("invertsel", "Seçimi tersine çevir"),
         ("selectsame", "Aynı türdekileri seç"),
+        ("nas", "NAS'a bağlan…"),
         ("props", "Özellikler"),
         ("settings", "Ayarlar"),
     ];
@@ -5455,6 +5464,26 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 std::iter::once((0, t!("Sınırsız").to_string())).chain([5u32, 10, 25, 50, 100, 250].into_iter().map(|m| (m, format!("{m} MB/s")))).collect(),
                 |s, v| s.copy_speed_limit = v,
             ),
+        ),
+        card(
+            p,
+            L::Server,
+            t!("Ağ paylaşımlarında aynı anda kopyalanan dosya"),
+            Some(t!("NAS'a veya NAS'tan kopyalarken aynı anda kaç dosya gönderilir. Otomatik ikidir: dönen diskli bir NAS için en iyisi. SSD'li ya da 10 GbE'deki bir NAS daha fazlasıyla bağlantıyı doldurur.")),
+            dropdown(
+                "net-threads",
+                p,
+                s.network_copy_threads,
+                std::iter::once((0u8, t!("Otomatik (2)").to_string())).chain([1u8, 2, 4, 8, 16].into_iter().map(|n| (n, n.to_string()))).collect(),
+                |s, v| s.network_copy_threads = v,
+            ),
+        ),
+        card(
+            p,
+            L::Archive,
+            t!("Ağ kopyalarında SMB sıkıştırması"),
+            Some(t!("NAS'a veya NAS'tan kopyalanan veriler ağda sıkıştırılarak gönderilir. Yavaş bağlantılarda (Wi-Fi, VPN) sıkıştırılabilen dosyalarla hızlandırır; fotoğraf ve videoda kazanç olmaz. Windows 11 gerekir ve NAS'ın desteklemesi gerekir.")),
+            sw("smb-compress", p, s.smb_compression, |s, v| s.smb_compression = v),
         ),
     ]);
     part_at(out.len(), Sub::Performance);

@@ -1161,6 +1161,12 @@ impl FolderView {
                     )
                     .enabled(!none)),
                     ("", Item::Separator),
+                    // a NAS's shared folder as a place of the sidebar's Drives section (`Workspace::connect_nas`)
+                    ("nas", Item::action(
+                        t!("NAS'a bağlan…"),
+                        icon(L::Server),
+                        |w, cx| w.dispatch_action(Box::new(crate::actions::ConnectNas), cx),
+                    )),
                     ("props", Item::action(
                         t!("Özellikler"),
                         icon(L::Wrench),
@@ -1231,6 +1237,10 @@ impl FolderView {
                     );
                 }
                 v.push(Item::action(t!("Raf"), icon(L::Inbox), |w, cx| w.dispatch_action(Box::new(crate::actions::ToggleShelf), cx)).checked(shelf));
+                v.push(
+                    Item::action(t!("Commander görünümü"), icon(L::Columns2), |w, cx| w.dispatch_action(Box::new(crate::actions::ToggleCommanderView), cx))
+                        .checked(cx.global::<crate::settings::Settings>().commander_view),
+                );
                 v
             }
         };
@@ -3016,7 +3026,7 @@ mod new_menu_tests {
 }
 
 /// The More menu's commands, by the keys the toolbar knows them by (`MORE_EXIT` is the menu's own Exit).
-pub const MORE_KEYS: [&str; 9] = ["undo", "redo", "selectall", "selectnone", "invertsel", "selectsame", "props", "settings", MORE_EXIT];
+pub const MORE_KEYS: [&str; 10] = ["undo", "redo", "selectall", "selectnone", "invertsel", "selectsame", "nas", "props", "settings", MORE_EXIT];
 /// The key of the More menu's Exit: listed in `toolbar_hidden` when it is turned off (issue 443).
 pub const MORE_EXIT: &str = "more-exit";
 /// A command left out of the More menu by the user is listed in `toolbar_hidden` under this prefix ("more:undo"); Exit keeps its own
@@ -3033,6 +3043,8 @@ pub fn more_left_out(st: &crate::settings::Settings, key: &str) -> bool {
     }
     match key {
         MORE_EXIT => st.toolbar_hidden.iter().any(|h| h == key),
+        // (no button of the bar: only its own switch in Settings leaves it out, above)
+        "nas" => false,
         // (on the bar unless hidden, in either look)
         "props" => st.show_toolbar && !st.toolbar_hidden.iter().any(|h| h == key),
         // (Settings as a button stands in the address row, which every page has)
@@ -3078,6 +3090,7 @@ mod more_tests {
             s.toolbar_extra.push(k.into());
         }
         s.toolbar_hidden.push(MORE_EXIT.into());
+        s.toolbar_hidden.push(format!("{}nas", super::MORE_HIDE_PREFIX));
         assert!(super::more_all_disabled(&s, false, false, false), "nothing to undo or redo, nothing selected");
         assert!(!super::more_all_disabled(&s, true, false, false), "something to undo");
         assert!(!super::more_all_disabled(&s, false, false, true), "something to deselect");
@@ -3094,7 +3107,9 @@ mod more_tests {
             s.toolbar_extra.push(k.into());
         }
         s.toolbar_hidden.retain(|h| h != "props");
-        assert!(more_is_empty(&s), "every command on the bar and Exit off");
+        assert!(!more_is_empty(&s), "Connect to NAS has no button of the bar and stays");
+        s.toolbar_hidden.push(format!("{}nas", super::MORE_HIDE_PREFIX));
+        assert!(more_is_empty(&s), "every command on the bar, Connect to NAS left out and Exit off");
         s.show_toolbar = false;
         assert!(!more_is_empty(&s), "with the bar hidden the menu has them all");
     }

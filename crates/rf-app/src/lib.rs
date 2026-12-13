@@ -46,6 +46,7 @@ mod glass;
 mod glass_watch;
 mod liquid;
 mod layout_panel;
+mod commander;
 mod git_ui;
 mod prompt;
 mod text_menu;
@@ -1209,6 +1210,16 @@ pub fn main() {
         .detach();
         cx.set_global(status_center::OpsGlobal(ops));
         actions::rebind(cx);
+        // the Commander view's function keys come and go with it (`commander.rs`)
+        let mut commander = cx.global::<settings::Settings>().commander_view;
+        cx.observe_global::<settings::Settings>(move |cx| {
+            let now = cx.global::<settings::Settings>().commander_view;
+            if now != commander {
+                commander = now;
+                actions::rebind(cx);
+            }
+        })
+        .detach();
         // (the layout forms of Ctrl+Shift+digit follow the keyboard layout in use)
         cx.on_keyboard_layout_change(actions::rebind).detach();
         keymap_editor::init(cx);

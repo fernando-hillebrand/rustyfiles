@@ -218,6 +218,29 @@ pub fn sign_in(place: &SignInPlace) -> bool {
     }
 }
 
+/// Connects to a NAS share (`\\nas\share`) for "Connect to NAS…": Windows' own SMB client, the fastest way there is from Windows
+/// to a NAS (SMB 3 with multichannel, large reads and writes and compression where the NAS offers them, in the kernel, with no copy
+/// through this process), and the same connection every other program and Explorer then use. Windows' sign-in window comes up only
+/// when the credentials it keeps for the server do not work; ticking its "Remember my credentials" keeps them in the Credential
+/// Manager, so that the share opens by itself at the next start. Not remembered as a connection of its own: the share is kept in the
+/// sidebar, and opening it connects again. `Ok` when the share can be read; the Windows error otherwise (1223: the sign-in was
+/// cancelled). Blocks while the server answers and while the window is up: call it off the UI thread.
+pub fn connect_nas(share: &str, owner: isize) -> Result<(), u32> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::NetworkManagement::WNet::{CONNECT_INTERACTIVE, CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection3W};
+    let mut remote = wide(share);
+    let res = NETRESOURCEW { dwType: RESOURCETYPE_DISK, lpRemoteName: windows::core::PWSTR(remote.as_mut_ptr()), ..Default::default() };
+    let owner = (owner != 0).then(|| HWND(owner as *mut _));
+    let rc = unsafe { WNetAddConnection3W(owner, &res, PCWSTR::null(), PCWSTR::null(), CONNECT_TEMPORARY | CONNECT_INTERACTIVE) }.0;
+    log::info!("network: connecting to the NAS share {share}: answered {rc}");
+    // (1219: this PC already has a session with that server under other credentials; Windows allows one per server, and the share
+    // is reachable through it, so it is no failure when the share answers)
+    if rc == 0 || rc == 1219 && std::fs::metadata(share).is_ok_and(|m| m.is_dir()) {
+        return Ok(());
+    }
+    Err(rc)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

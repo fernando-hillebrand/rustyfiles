@@ -1965,7 +1965,9 @@ impl Workspace {
             let loc = self.tabs[ix].left.read(cx).location();
             loc.path().is_some() || matches!(loc, Location::Home)
         };
-        if self.picker.is_none() && cx.global::<crate::settings::Settings>().dual_pane_new_tabs && dual_kind && !self.single_pane_once {
+        // (the Commander view opens every tab with two panes: `commander.rs`)
+        let dual_new = { let s = cx.global::<crate::settings::Settings>(); s.dual_pane_new_tabs || s.commander_view };
+        if self.picker.is_none() && dual_new && dual_kind && !self.single_pane_once {
             self.toggle_dual_pane(window, cx);
         }
     }
@@ -1997,6 +1999,27 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The Commander view on or off (`commander.rs`). Turned on, this window's tab gets its second pane at once and both panes list
+    /// their folders in details, as the orthodox file managers do; the other tabs get it as they are opened. Turned off, the panes
+    /// stay as they are and the keys are Explorer's again.
+    fn toggle_commander_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = !cx.global::<crate::settings::Settings>().commander_view;
+        crate::settings::update(cx, move |s| s.commander_view = on);
+        if !on || self.picker.is_some() {
+            cx.notify();
+            return;
+        }
+        let ix = self.active;
+        if self.tabs[ix].right.is_none() {
+            self.toggle_dual_pane(window, cx);
+        }
+        let panes: Vec<Entity<FolderView>> = std::iter::once(self.tabs[ix].left.clone()).chain(self.tabs[ix].right.clone()).collect();
+        for pane in panes {
+            pane.update(cx, |v, cx| v.set_view_mode(ViewMode::Details, cx));
+        }
+        cx.notify();
     }
 
     /// Opens/closes the second pane of the current tab (it starts at the same folder).
@@ -2399,6 +2422,71 @@ impl Workspace {
             window,
             cx,
         );
+    }
+
+    /// "Connect to NAS…": asks for the NAS's address (`\\nas\share`, `smb://nas/share`...), connects with Windows' own SMB client
+    /// (`rf_win::network::connect_nas`: the fastest way to a NAS from Windows, and its sign-in window when the NAS wants a name and
+    /// password) and keeps the share in the sidebar's Drives section, among the drives, as a root of its own with the server's picture;
+    /// then opens it. Its row's menu takes it out again (Remove from the Drives section).
+    pub(crate) fn connect_nas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let handle = window.window_handle();
+        let owner = Self::hwnd(window).unwrap_or(0);
+        crate::prompt::show(
+            t!("NAS'a bağlan"),
+            Some(t!("NAS'ın adresini ve paylaşılan klasörünü yazın, örneğin \\\\nas\\medya, \\\\192.168.1.20\\yedek ya da smb://nas/medya. Bağlantı Windows'un SMB istemcisiyle kurulur; NAS bir ad ve parola isterse Windows sorar. Bağlanan klasör kenar çubuğunda Sürücüler bölümünde kalır.").to_string()),
+            Some((String::new(), r"\\nas\paylaşım".to_string())),
+            vec![
+                crate::prompt::Button::new(t!("Bağlan"), crate::prompt::Kind::Primary, move |text, _, cx| {
+                    let Some(unc) = rf_core::nas::unc_of(&text.unwrap_or_default()) else {
+                        return Err(t!("Sunucuyu ve paylaşılan klasörü yazın: \\\\nas\\paylaşım").to_string());
+                    };
+                    let me = me.clone();
+                    cx.spawn(async move |cx| {
+                        let target = unc.clone();
+                        let r = cx
+                            .background_spawn(async move {
+                                let share = rf_core::nas::share_of(&target).unwrap_or_else(|| target.clone());
+                                rf_win::network::connect_nas(&share, owner).map(|()| share)
+                            })
+                            .await;
+                        let _ = handle.update(cx, |_, window, cx| {
+                            let _ = me.update(cx, |ws, cx| ws.nas_connected(unc, r, window, cx));
+                        });
+                    })
+                    .detach();
+                    Ok(())
+                }),
+                crate::prompt::Button::cancel(),
+            ],
+            window,
+            cx,
+        );
+    }
+
+    /// The answer of `connect_nas`: the share is added to the Drives section (once) and the folder asked for is opened, or the error
+    /// is shown. A cancelled sign-in (1223) says nothing.
+    fn nas_connected(&mut self, unc: String, r: Result<String, u32>, window: &mut Window, cx: &mut Context<Self>) {
+        match r {
+            Ok(share) => {
+                let place = PathBuf::from(&share);
+                crate::settings::update(cx, move |s| {
+                    if !s.drive_places.contains(&place) {
+                        s.drive_places.push(place.clone());
+                        // (the server's picture, not a folder's: it is a NAS; the row's menu changes it like any other's)
+                        if !s.drive_place_icons.iter().any(|(p, _)| *p == place) {
+                            s.drive_place_icons.push((place, "server".to_string()));
+                        }
+                    }
+                });
+                self.navigate(Location::Path(PathBuf::from(unc)), window, cx);
+            }
+            Err(1223) => {}
+            Err(code) => {
+                let why = std::io::Error::from_raw_os_error(code as i32);
+                crate::prompt::notice(t!("NAS'a bağlan"), format!("{}\n{unc}\n\n{why}", t!("NAS'a bağlanılamadı:")), window, cx);
+            }
+        }
     }
 
     fn tab_menu(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -4156,9 +4244,10 @@ impl Workspace {
                 Item::action(t!("Kenar çubuğuna sabitle"), MenuIcon::Lucide(L::Pin), with(|ws, p, _, cx| ws.set_pinned(p, true, cx)))
             },
         ];
-        // a folder of the user's own in the Drives section (issue 408); a drive is there already
-        if !root {
-            let listed = cx.global::<crate::settings::Settings>().drive_places.contains(&path);
+        // a folder of the user's own in the Drives section (issue 408); a drive is there already. A NAS's share (`connect_nas`) is a
+        // root too, and is taken out of the section from here as well.
+        let listed = cx.global::<crate::settings::Settings>().drive_places.contains(&path);
+        if !root || listed {
             let label = if listed { t!("Sürücüler bölümünden kaldır") } else { t!("Sürücüler bölümüne ekle") };
             items.push(Item::action(label, MenuIcon::Lucide(L::HardDrive), with(|_, p, _, cx| crate::places::toggle_drive_place(p, cx))));
             // its picture there (issue 408)
@@ -4201,6 +4290,7 @@ impl Workspace {
                 let owner = Self::hwnd(w).unwrap_or(0);
                 std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
             })));
+            items.push(Item::action(t!("NAS'a bağlan…"), MenuIcon::Lucide(L::Server), with(|ws, _, w, cx| ws.connect_nas(w, cx))));
             if rf_win::localized::is_network(&path) {
                 items.push(Item::action(t!("Ağ sürücüsü bağlantısını kes…"), MenuIcon::Lucide(L::Network), with(|_, _, w, _| {
                     let owner = Self::hwnd(w).unwrap_or(0);
@@ -6452,7 +6542,12 @@ impl Workspace {
         for (i, path) in drive_places.into_iter().enumerate() {
             let loc = Location::Path(path.clone());
             let active = cur == loc;
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            // (a NAS's share, `\\nas\media`, has no file name: it is named as Explorer names a mapped share, "media (\\nas)")
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .or_else(|| path.to_str().and_then(rf_win::drives::share_label))
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
             // (a picture of the user's choice, issue 408)
             let icon = crate::places::drive_place_icon(&path, cx).unwrap_or(L::Folder);
             col = col.child(self.sidebar_item(
@@ -8405,6 +8500,8 @@ impl Render for Workspace {
             .then(|| crate::transfer_view::cards(&self.ops, &p, if show_statusbar { 44.0 } else { 12.0 }, cx))
             .flatten();
         let status = self.render_statusbar(&p, strip_bar_w, cx);
+        // the Commander view's function key bar, under the list (not in the Open / Save dialog)
+        let fkey_bar = (self.picker.is_none() && cx.global::<crate::settings::Settings>().commander_view).then(|| crate::commander::fkey_bar(&p));
         let picker_footer = self.picker.clone().map(|pk| crate::picker::footer(self, &pk, &p, window, cx));
         let star_strip = (self.picker.is_none() && crate::installer::star_due(cx.global::<crate::settings::Settings>())).then(|| {
             let action = |id: &'static str, label: &'static str, star: bool| {
@@ -8527,7 +8624,7 @@ impl Render for Workspace {
                 let side_by_side = cx.global::<crate::settings::Settings>().dual_pane_vertical;
                 // (a share the file holds that is no number, or out of range, is the middle)
                 let split = Some(cx.global::<crate::settings::Settings>().dual_pane_split).filter(|s| s.is_finite()).map_or(0.5, |s| s.clamp(SPLIT_MIN, SPLIT_MAX));
-                let show_paths = cx.global::<crate::settings::Settings>().dual_pane_paths;
+                let show_paths = { let s = cx.global::<crate::settings::Settings>(); s.dual_pane_paths || s.commander_view };
                 let pane = |view: Entity<FolderView>, is_right: bool, active: bool, cx: &mut Context<Self>| {
                     // the pane's own folder above it (Discussion 732): the address bar shows only the active pane's
                     // Each folder of the path is a step to click, as in the address bar (issue 1619): a folder above the one shown is
@@ -8809,6 +8906,7 @@ impl Render for Workspace {
                 let owner = Self::hwnd(window).unwrap_or(0);
                 std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
             }))
+            .on_action(cx.listener(|this, _: &ConnectNas, window, cx| this.connect_nas(window, cx)))
             .on_action(cx.listener(|_, _: &DisconnectNetworkDrive, window, _| {
                 let owner = Self::hwnd(window).unwrap_or(0);
                 std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
@@ -8923,6 +9021,8 @@ impl Render for Workspace {
                 crate::settings::update(cx, |s| s.sidebar_open = v);
             }))
             .on_action(cx.listener(|this, _: &ToggleDualPane, window, cx| this.toggle_dual_pane(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleCommanderView, window, cx| this.toggle_commander_view(window, cx)))
+            .on_action(cx.listener(|this, _: &ViewFile, _, cx| this.toggle_quick_look(cx)))
             .on_action(cx.listener(|this, _: &ComparePanes, window, cx| this.toggle_compare(window, cx)))
             .on_action(cx.listener(|this, _: &CompareContents, window, cx| this.compare_contents(window, cx)))
             .on_action(cx.listener(|this, _: &SelectCompareDifferences, window, cx| this.select_compare_differences(window, cx)))
@@ -9093,6 +9193,7 @@ impl Render for Workspace {
                             .children(tip_strip)
                             .children(star_strip)
                             .children(donate_strip)
+                            .children(fkey_bar)
                             .when(show_statusbar, |d| d.child(status))
                             .children(picker_footer)
                             // Windows' own Open / Save keys in rustyfiles' dialog (issue 389): Alt+S saves, Alt+O opens (a folder dialog
