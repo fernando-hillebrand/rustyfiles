@@ -5458,6 +5458,26 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.copy_speed_limit = v,
             ),
         ),
+        card(
+            p,
+            L::Server,
+            t!("Ağ paylaşımlarında aynı anda kopyalanan dosya"),
+            Some(t!("NAS'a veya NAS'tan kopyalarken aynı anda kaç dosya gönderilir. Otomatik ikidir: dönen diskli bir NAS için en iyisi. SSD'li ya da 10 GbE'deki bir NAS daha fazlasıyla bağlantıyı doldurur.")),
+            dropdown(
+                "net-threads",
+                p,
+                s.network_copy_threads,
+                std::iter::once((0u8, t!("Otomatik (2)").to_string())).chain([1u8, 2, 4, 8, 16].into_iter().map(|n| (n, n.to_string()))).collect(),
+                |s, v| s.network_copy_threads = v,
+            ),
+        ),
+        card(
+            p,
+            L::Archive,
+            t!("Ağ kopyalarında SMB sıkıştırması"),
+            Some(t!("NAS'a veya NAS'tan kopyalanan veriler ağda sıkıştırılarak gönderilir. Yavaş bağlantılarda (Wi-Fi, VPN) sıkıştırılabilen dosyalarla hızlandırır; fotoğraf ve videoda kazanç olmaz. Windows 11 gerekir ve NAS'ın desteklemesi gerekir.")),
+            sw("smb-compress", p, s.smb_compression, |s, v| s.smb_compression = v),
+        ),
     ]);
     part_at(out.len(), Sub::Performance);
     out.extend(vec![

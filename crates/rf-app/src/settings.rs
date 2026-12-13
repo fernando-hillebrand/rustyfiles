@@ -1304,6 +1304,12 @@ pub struct Settings {
     pub wsl_drop_zone: bool,
     /// Copy speed limit in MB/s (0 = none).
     pub copy_speed_limit: u32,
+    /// Files copied at once to or from a network share (a NAS); 0: automatic (two, for a NAS on spinning disks, issue 679). More
+    /// fill a fast link to a NAS on SSDs.
+    pub network_copy_threads: u8,
+    /// Copies to or from a network share ask SMB to compress what goes over the wire (Windows 11; the NAS has to support it). Pays
+    /// on a slow link with data that compresses, costs processor time otherwise: off by default.
+    pub smb_compression: bool,
     /// Where a running operation's progress is shown (see [`TransferProgress`]).
     pub transfer_progress: TransferProgress,
     /// Finished operations leave the Status Center this many hours after they ended; 0: they stay until cleared (discussion 700).
@@ -1959,6 +1965,8 @@ impl Default for Settings {
             copy_verify: CopyVerify::Off,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
+            network_copy_threads: 0,
+            smb_compression: false,
             status_clear_hours: 0,
             transfer_progress: TransferProgress::StatusBar,
             thumb_cache_mb: None,

@@ -478,6 +478,7 @@ pub mod fastcopy {
     pub fn discard(_journal: &Path) {}
     pub fn resume(_journal: &Path, _tracker: Arc<Tracker>) -> anyhow::Result<bool> { Ok(false) }
     pub fn set_disk_overrides(_list: Vec<(String, DiskKind)>) {}
+    pub fn set_network_tuning(_threads: usize, _compression: bool) {}
     pub fn kind_for(_p: &Path) -> DiskKind { DiskKind::Unknown }
     pub fn threads_for_kind(_kind: DiskKind, _cores: usize) -> usize { 1 }
     pub fn copy(_sources: &[PathBuf], _dest_dir: &Path, _tracker: &Tracker, _threads: usize) -> Outcome {

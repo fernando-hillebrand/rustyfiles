@@ -3181,4 +3181,9 @@ pub const EN: &[(&str, &str)] = &[
     ("NAS'ın adresini ve paylaşılan klasörünü yazın, örneğin \\\\nas\\medya, \\\\192.168.1.20\\yedek ya da smb://nas/medya. Bağlantı Windows'un SMB istemcisiyle kurulur; NAS bir ad ve parola isterse Windows sorar. Bağlanan klasör kenar çubuğunda Sürücüler bölümünde kalır.", "Type the NAS's address and shared folder, for example \\\\nas\\media, \\\\192.168.1.20\\backup or smb://nas/media. The connection is made with Windows' SMB client; if the NAS wants a name and password, Windows asks for them. The connected folder stays in the sidebar's Drives section."),
     ("Sunucuyu ve paylaşılan klasörü yazın: \\\\nas\\paylaşım", "Type the server and the shared folder: \\\\nas\\share"),
     ("NAS'a bağlanılamadı:", "Could not connect to the NAS:"),
+    ("Ağ paylaşımlarında aynı anda kopyalanan dosya", "Files copied at once on network shares"),
+    ("NAS'a veya NAS'tan kopyalarken aynı anda kaç dosya gönderilir. Otomatik ikidir: dönen diskli bir NAS için en iyisi. SSD'li ya da 10 GbE'deki bir NAS daha fazlasıyla bağlantıyı doldurur.", "How many files are sent at once when copying to or from a NAS. Automatic is two: the best for a NAS on spinning disks. A NAS on SSDs or on 10 GbE fills the link with more."),
+    ("Otomatik (2)", "Automatic (2)"),
+    ("Ağ kopyalarında SMB sıkıştırması", "SMB compression for network copies"),
+    ("NAS'a veya NAS'tan kopyalanan veriler ağda sıkıştırılarak gönderilir. Yavaş bağlantılarda (Wi-Fi, VPN) sıkıştırılabilen dosyalarla hızlandırır; fotoğraf ve videoda kazanç olmaz. Windows 11 gerekir ve NAS'ın desteklemesi gerekir.", "Data copied to or from a NAS is compressed on the network. It speeds up slow links (Wi-Fi, VPN) with files that compress; photos and videos gain nothing. Needs Windows 11, and the NAS has to support it."),
 ];
