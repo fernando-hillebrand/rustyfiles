@@ -65,6 +65,10 @@ pub struct LookWindow {
     pub(crate) hwnd: isize,
     /// Her yüklemede artar: içerik geçiş animasyonu yeniden başlar.
     load_gen: u64,
+    /// The fade's own count: it moves only for a file shown after a pause, not while the arrows step through a folder (issue 1949:
+    /// each picture started from invisible again, and stepping fast blinked).
+    fade_gen: u64,
+    last_load: Option<std::time::Instant>,
     /// Otomatik yeniden yükleme: dosyanın klasörü izlenir.
     _watch: Option<rf_win::watch::DirWatch>,
     _watch_task: Option<Task<()>>,
@@ -82,6 +86,12 @@ pub struct LookWindow {
     user_size: Option<(f32, f32)>,
     /// Az önce biz boyutladık: bu süre içindeki boyut değişikliği bizimdir, kullanıcının değil.
     resizing_until: Option<std::time::Instant>,
+}
+
+/// Whether fitting the next file changes the window size enough to see. A frame or two of
+/// difference is the window settling on the size it was asked for, not a new size.
+fn size_changes(cur: (f32, f32), size: (f32, f32)) -> bool {
+    (cur.0 - size.0).abs() > 2.0 || (cur.1 - size.1).abs() > 2.0
 }
 
 /// Dosyanın klasöründe değişiklik oldu: yeniden yüklensin mi? Silinme ya da geri gelme her zaman
@@ -277,6 +287,8 @@ impl LookWindow {
             drag_from: None,
             hwnd,
             load_gen: 0,
+            fade_gen: 0,
+            last_load: None,
             _watch: None,
             _watch_task: None,
             focus,
@@ -350,6 +362,7 @@ impl LookWindow {
         // a size the user chose stays exactly as it is (re-applying it would lose the few pixels
         // between the window's reported size and its frame)
         let keep_user_size = self.user_size.is_some() && prepared.resizable;
+        let mut draw_after_resize = false;
         // Fitting the next file would resize the maximized window itself (issue 2002).
         if resize && !window.is_fullscreen() && !window.is_maximized() && !keep_user_size {
             let b = window.bounds();
@@ -375,20 +388,47 @@ impl LookWindow {
             // borrowed"); the window then grows but the content stays at the old size. A task runs
             // after the update, when the size change reaches GPUI normally.
             let (hwnd, rect, scale) = (self.hwnd, [r.x, r.y, r.w, r.h], window.scale_factor());
-            cx.spawn(async move |_, _| rf_win::look::win::set_rect(hwnd, rect, scale)).detach();
+            // The next file is drawn only once the window has its size (issue 1949: the picture
+            // was drawn at the old size and the window took the new size a frame later, so
+            // stepping through pictures of different sizes made each one jump). The frame on
+            // the screen stays until the task below has placed the window and asks for the
+            // draw. A size that does not change draws at once, as before.
+            draw_after_resize = size_changes(cur, size);
+            let next_gen = self.load_gen + 1;
+            cx.spawn_in(window, async move |this, cx| {
+                rf_win::look::win::set_rect(hwnd, rect, scale);
+                if draw_after_resize {
+                    // (a newer file stepped to meanwhile draws after its own resize, not this one)
+                    let _ = this.update(cx, |this, cx| {
+                        if this.load_gen == next_gen {
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
             self.programmatic = size;
         }
         self.title = prepared.title.into();
-        self.load(window, cx);
+        self.load(window, cx, !draw_after_resize);
     }
 
     /// Yeni dosyayı gösterir (aynı pencerede).
-    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `draw_now` is false while the window is being fitted to this file: the draw is asked
+    /// for by the resize task in `apply`, once the window has the new size (issue 1949).
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>, draw_now: bool) {
         window.set_window_title(&self.title);
         self.more_open = false;
         self.load_gen += 1;
+        let now = std::time::Instant::now();
+        if !self.last_load.is_some_and(|t| now.duration_since(t) < STEPPING) {
+            self.fade_gen += 1;
+        }
+        self.last_load = Some(now);
         self.watch(window, cx);
-        cx.notify();
+        if draw_now {
+            cx.notify();
+        }
     }
 
     /// Ayar açıksa dosya değişince yeniden yükler (klasör izlenir, dosyanın zamanı ve boyutu karşılaştırılır).
@@ -538,15 +578,16 @@ impl LookWindow {
             .items_center()
             .justify_center()
             .rounded(theme::RADIUS_SM)
-            .when(active, |d| d.bg(p.selection))
-            .hover(|s| s.bg(p.hover))
-            .active(|s| s.bg(p.pressed))
+            // a switch that is on is filled with the accent colour and its symbol drawn in the colour made for it: the faint selection
+            // tone alone could not be told from off over a dark picture (#2382)
+            .when(active, |d| d.bg(p.accent))
+            .when(!active, |d| d.hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed)))
             // The button lies on the bar's drag area, which is a caption to Windows. A press there that nobody stops goes to Windows'
             // own caption handling, which waits to see whether the window is being dragged and swallows the release: the click never
             // came (the always-on-top button could not be switched off). Stopped here, the press is the button's alone and the release
             // arrives; the rest of the bar still drags the window.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(Icon::new(icon).size(px(16.)))
+            .child(Icon::new(icon).size(px(16.)).when(active, |i| i.text_color(p.accent_text)))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
     }
 
@@ -558,11 +599,19 @@ impl LookWindow {
         let buttons = h_flex()
             .gap_0p5()
             .items_center()
-            .child(self.button("look-pin", if self.pinned { L::PinOff } else { L::Pin }, t!("Sabitle").into(), self.pinned, p).on_click(
-                cx.listener(|_, _, _, cx| {
-                    cx.defer(super::LookManager::pin_current);
-                }),
-            ))
+            .child(
+                self.button(
+                    "look-pin",
+                    if self.pinned { L::PinOff } else { L::Pin },
+                    if self.pinned { t!("Sabitlemeyi kaldır") } else { t!("Sabitle") }.into(),
+                    self.pinned,
+                    p,
+                )
+                .on_click(cx.listener(|_, _, window, cx| {
+                    let handle = window.window_handle();
+                    cx.defer(move |cx| super::LookManager::toggle_pin(handle, cx));
+                })),
+            )
             .child(self.button("look-top", L::Layers, t!("Üstte tut").into(), self.topmost, p).on_click(cx.listener(|v, _, _, cx| {
                 let on = !v.topmost;
                 v.set_topmost(on, cx);
@@ -700,6 +749,9 @@ impl LookWindow {
     }
 }
 
+/// Files shown closer together than this are a walk through the folder: the fade is not started again for each (see `fade_gen`).
+const STEPPING: Duration = Duration::from_millis(600);
+
 fn file_title(p: &std::path::Path) -> SharedString {
     let title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
     crate::rtl::display_text(&title).into()
@@ -717,7 +769,7 @@ impl Render for LookWindow {
             div()
                 .size_full()
                 .child(content)
-                .with_animation(("look-fade", self.load_gen), Animation::new(Duration::from_millis(140)), |d, t| d.opacity(t))
+                .with_animation(("look-fade", self.fade_gen), Animation::new(Duration::from_millis(140)), |d, t| d.opacity(t))
                 .into_any_element()
         } else {
             content
@@ -809,7 +861,7 @@ impl Render for LookWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{BAR_AWAY_LOOKS, BarAway, should_reload};
+    use super::{BAR_AWAY_LOOKS, BarAway, should_reload, size_changes};
 
     #[test]
     fn the_bar_goes_after_the_pointer_was_away_a_few_looks_in_a_row() {
@@ -833,6 +885,14 @@ mod tests {
             assert!(!c.hide_now(false, true));
         }
         assert!(!c.hide_now(false, false), "the menu closed just now: the count starts here");
+    }
+
+    #[test]
+    fn a_new_picture_size_is_seen_and_a_settling_frame_is_not() {
+        assert!(size_changes((800.0, 600.0), (600.0, 800.0)), "the next picture is taller than it is wide");
+        assert!(size_changes((800.0, 600.0), (800.0, 603.0)));
+        assert!(!size_changes((800.0, 600.0), (802.0, 598.0)), "the window settling on the size it was asked for");
+        assert!(!size_changes((800.0, 600.0), (800.0, 600.0)));
     }
 
     #[test]

@@ -65,6 +65,8 @@ pub enum Spot {
     RecycleBin,
     /// The Downloads folder's icon on the middle island.
     Downloads,
+    /// Task Manager's icon on the middle island (PR #583's option).
+    TaskManager,
 }
 
 /// A page of Windows' Settings (or Windows Security) a row opens.
@@ -120,7 +122,7 @@ pub enum Row {
     EmptyBin,
     /// The Downloads folder's row: open it.
     OpenDownloads,
-    /// Hide the Recycle Bin or Downloads independently from the middle island.
+    /// Hide the Recycle Bin or Downloads independently from the middle island, or turn Task Manager off there.
     HidePlace(rf_win::dock::Place),
     /// The IME mode button's rows with a Japanese IME: put the window's IME in a mode (the one it is in is ticked), and open the
     /// settings of one of the user's IMEs (the index into [`ImeMenu::tools`]).
@@ -198,6 +200,11 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
             v.push(Item::Row(Row::OpenDownloads));
             v.push(Item::Separator);
             v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::Downloads)));
+        }
+        Spot::TaskManager => {
+            v.push(Item::Row(Row::TaskManager));
+            v.push(Item::Separator);
+            v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::TaskManager)));
         }
         Spot::Glass => {
             v.push(Item::Row(Row::TaskManager));
@@ -498,6 +505,10 @@ fn open_now(req: MenuRequest, cx: &mut App) {
 fn watch_once(serial: u64, cx: &mut App) -> bool {
     let Some(h) = cx.try_global::<MenuHost>() else { return false };
     let (Some(made), true) = (h.made.as_ref(), h.open && h.serial == serial) else { return false };
+    if crate::snip::active(cx) {
+        cx.global_mut::<MenuHost>().mouse_was_down = geo::any_button_down();
+        return true;
+    }
     let hwnd = made.hwnd;
     let (rect, opened_at, been_front, was_down, then, mon, kind) = (h.rect, h.opened_at, h.been_front, h.mouse_was_down, h.basis, h.mon, h.kind);
     if host::is_fullscreen(cx) {
@@ -516,6 +527,10 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
         let h = cx.global_mut::<MenuHost>();
         h.been_front |= front;
         h.mouse_was_down = down;
+    }
+    // (a screenshot is being taken: the menu stays to be in the picture, as the dock's panels do; see `panel::watch_once`)
+    if fg != 0 && fg != hwnd && rf_win::dock::fullscreen::is_capture_overlay(fg) {
+        return true;
     }
     if outside {
         close(CloseCause::ClickOutside, cx);
@@ -696,6 +711,7 @@ impl MenuView {
                 crate::settings::update(cx, move |st| match p {
                     rf_win::dock::Place::RecycleBin => st.dock_hide_recycle_bin = true,
                     rf_win::dock::Place::Downloads => st.dock_hide_downloads = true,
+                    rf_win::dock::Place::TaskManager => st.dock_show_task_manager = false,
                 });
                 if p == rf_win::dock::Place::RecycleBin {
                     super::bin_feed::on_settings(cx);
@@ -1027,6 +1043,7 @@ mod tests {
         // discussion 1439: the Recycle Bin's icon can empty it, and either place can be hidden on its own
         assert_eq!(rows(&items(Spot::RecycleBin, false, true, &[], false)), [Row::OpenBin, Row::RestoreLastDeleted, Row::EmptyBin, Row::HidePlace(rf_win::dock::Place::RecycleBin), Row::DockSettings]);
         assert_eq!(rows(&items(Spot::Downloads, false, true, &[], false)), [Row::OpenDownloads, Row::HidePlace(rf_win::dock::Place::Downloads), Row::DockSettings]);
+        assert_eq!(rows(&items(Spot::TaskManager, false, true, &[], false)), [Row::TaskManager, Row::HidePlace(rf_win::dock::Place::TaskManager), Row::DockSettings]);
     }
 
     #[test]
