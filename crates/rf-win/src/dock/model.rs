@@ -60,6 +60,7 @@ pub struct PinnedApp {
 pub enum Place {
     RecycleBin,
     Downloads,
+    TaskManager,
 }
 
 /// The Recycle Bin's picture for a state the caller knows (issue 887): the icon Windows keeps for "full" or "empty" under the bin's
@@ -88,6 +89,7 @@ impl Place {
                 Some(p) => IconSource::File(p),
                 None => IconSource::Shell("shell:Downloads".into()),
             },
+            Place::TaskManager => IconSource::File(super::taskmgr::system_dir().join(super::taskmgr::PROGRAM)),
         }
     }
 
@@ -97,6 +99,7 @@ impl Place {
         match self {
             Place::RecycleBin => "shell:RecycleBinFolder".into(),
             Place::Downloads => crate::known::KnownFolder::Downloads.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "shell:Downloads".into()),
+            Place::TaskManager => "taskmgr".into(),
         }
     }
 }
@@ -209,7 +212,24 @@ pub fn pin_matches(pin: &PinnedApp, group: &str, tasks: &[Task]) -> bool {
     // A browser's installed site (a Chrome, Edge or Brave web app) is an app of its own, run by the browser's program: its windows are
     // not the browser's, and the browser's windows are not its. Only its own id matches it (issue 150: a web app's window went to the
     // browser's pin, and a closed web app's pin took the browser's windows).
-    if is_web_app(group) || pin.aumid.as_deref().is_some_and(is_web_app) {
+    // The same package under another app id is the same app still (issue 2524: ChatGPT's pinned shortcut and its running window name
+    // two entries of one package, so by id alone the window stood beside the pin as a second icon, with no running mark on the pin).
+    // A package renamed by its publisher keeps the publisher's 13 characters under the new name (`OpenAI.ChatGPT_...!ChatGPT` pinned,
+    // `OpenAI.Codex_...!App` running): the same publisher on the same program is the same app. Another publisher on that program is not
+    // (issue 2391: a Store app hosted by Edge took the Edge pin through the shared program, so the program alone never joins them).
+    // A browser's installed site stays strict in the same way (issue 150): only its own id matches it.
+    let pin_publisher = pin.aumid.as_deref().and_then(|id| id.split_once('!').and_then(|(family, _)| family.rsplit_once('_').map(|(_, pubid)| pubid)));
+    let group_publisher = group.split_once('!').and_then(|(family, _)| family.rsplit_once('_').map(|(_, pubid)| pubid));
+    let same_publisher = pin_publisher.is_some() && pin_publisher == group_publisher
+        && pin.aumid.as_deref().is_some_and(looks_packaged)
+        && looks_packaged(group);
+    if same_publisher && pin.exe.is_some() && pin.exe.as_deref() == tasks.first().and_then(|t| t.exe.as_deref()).map(|p| p.to_string_lossy().to_lowercase()).as_deref() {
+        return true;
+    }
+    if is_web_app(group)
+        || (looks_packaged(group) && !same_publisher)
+        || pin.aumid.as_deref().is_some_and(|id| is_web_app(id) || (looks_packaged(id) && !same_publisher))
+    {
         return false;
     }
     if let Some(exe) = &pin.exe {
@@ -445,14 +465,17 @@ impl HiddenPlaces {
         match place {
             Place::RecycleBin => self.recycle_bin,
             Place::Downloads => self.downloads,
+            // (Task Manager is gated only by its own switch, see `shape`.)
+            Place::TaskManager => false,
         }
     }
 }
 
 /// The middle island's items as the user wants them (a Discord request, 2026-11-28): the Recycle Bin and/or Downloads left out
-/// (`hidden_places`), the apps named in `ignored` left out ("chrome.exe, Spotify": a program's file name or the app's name, any case,
+/// (`hidden_places`), Task Manager added at the end (`show_task_manager`, gated only by its own switch, never by
+/// `hidden_places`), the apps named in `ignored` left out ("chrome.exe, Spotify": a program's file name or the app's name, any case,
 /// separated by commas or semicolons), and a line between the pinned apps and the running ones that are not pinned (`divider`). Pure.
-pub fn shape(items: Vec<DockItem>, hidden_places: HiddenPlaces, ignored: &str, divider: bool) -> Vec<DockItem> {
+pub fn shape(items: Vec<DockItem>, hidden_places: HiddenPlaces, ignored: &str, divider: bool, show_task_manager: bool) -> Vec<DockItem> {
     let ignored: Vec<String> = ignored.split([',', ';']).map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
     let is_ignored = |a: &DockApp| {
         let file = match &a.launch {
@@ -483,6 +506,12 @@ pub fn shape(items: Vec<DockItem>, hidden_places: HiddenPlaces, ignored: &str, d
         while matches!(out.last(), Some(DockItem::Separator)) {
             out.pop();
         }
+    }
+    if show_task_manager && !out.iter().any(|i| matches!(i, DockItem::Place(Place::TaskManager))) {
+        if !out.is_empty() && !out.iter().any(|i| matches!(i, DockItem::Place(_))) && !matches!(out.last(), Some(DockItem::Separator)) {
+            out.push(DockItem::Separator);
+        }
+        out.push(DockItem::Place(Place::TaskManager));
     }
     drop_lone_separator(&mut out);
     if divider {
@@ -558,14 +587,17 @@ mod shape_tests {
     #[test]
     fn the_middle_island_follows_the_users_choices() {
         let items = || vec![app("Code", "code.exe", true), app("Chrome", "chrome.exe", false), app("Spotify", "spotify.exe", false), DockItem::Separator, DockItem::Place(Place::RecycleBin), DockItem::Place(Place::Downloads)];
-        assert_eq!(names(&shape(items(), HiddenPlaces::NONE, "", false)), names(&items()), "nothing asked: as it was");
-        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "", false)), ["Code", "Chrome", "Spotify"], "no places, and no line before them");
-        assert_eq!(names(&shape(items(), HiddenPlaces { recycle_bin: true, downloads: false }, "", false)), ["Code", "Chrome", "Spotify", "|", "Downloads"], "only the Recycle Bin hidden: Downloads and the line stay");
-        assert_eq!(names(&shape(items(), HiddenPlaces { recycle_bin: false, downloads: true }, "", false)), ["Code", "Chrome", "Spotify", "|", "RecycleBin"], "only Downloads hidden: the Recycle Bin and the line stay");
-        assert_eq!(names(&shape(items(), HiddenPlaces { recycle_bin: true, downloads: false }, "code; chrome; spotify", false)), ["Downloads"], "all apps ignored with one place left: no lone leading line");
-        assert_eq!(names(&shape(items(), HiddenPlaces::NONE, "chrome.exe; SPOTIFY", false)), ["Code", "|", "RecycleBin", "Downloads"], "by file name or by name");
-        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "chrome", true)), ["Code", "|", "Spotify"], "a line between the pinned and the running");
-        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "spotify, chrome", true)), ["Code"], "no running app left: no line");
+        assert_eq!(names(&shape(items(), HiddenPlaces::NONE, "", false, false)), names(&items()), "nothing asked: as it was");
+        assert_eq!(names(&shape(items(), HiddenPlaces::NONE, "", false, true)), ["Code", "Chrome", "Spotify", "|", "RecycleBin", "Downloads", "TaskManager"], "with Task Manager at the end");
+        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "", false, true)), ["Code", "Chrome", "Spotify", "|", "TaskManager"], "Task Manager stays when both places are hidden, with its line");
+        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "", false, false)), ["Code", "Chrome", "Spotify"], "no places, and no line before them");
+        assert_eq!(names(&shape(items(), HiddenPlaces { recycle_bin: true, downloads: false }, "", false, false)), ["Code", "Chrome", "Spotify", "|", "Downloads"], "only the Recycle Bin hidden: Downloads and the line stay");
+        assert_eq!(names(&shape(items(), HiddenPlaces { recycle_bin: false, downloads: true }, "", false, true)), ["Code", "Chrome", "Spotify", "|", "RecycleBin", "TaskManager"], "only Downloads hidden: Task Manager still follows the Recycle Bin");
+        assert_eq!(names(&shape(items(), HiddenPlaces { recycle_bin: true, downloads: false }, "code; chrome; spotify", false, false)), ["Downloads"], "all apps ignored with one place left: no lone leading line");
+        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "code; chrome; spotify", false, true)), ["TaskManager"], "all apps ignored and both places hidden: Task Manager alone, no lone leading line");
+        assert_eq!(names(&shape(items(), HiddenPlaces::NONE, "chrome.exe; SPOTIFY", false, false)), ["Code", "|", "RecycleBin", "Downloads"], "by file name or by name");
+        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "chrome", true, false)), ["Code", "|", "Spotify"], "a line between the pinned and the running");
+        assert_eq!(names(&shape(items(), HiddenPlaces::ALL, "spotify, chrome", true, false)), ["Code"], "no running app left: no line");
         let store = || {
             vec![DockItem::App(DockApp {
                 key: "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".into(),
@@ -577,7 +609,7 @@ mod shape_tests {
                 active: false,
             })]
         };
-        assert!(shape(store(), HiddenPlaces::ALL, "Spotify.exe", false).is_empty(), "a Store app by the program name people know");
+        assert!(shape(store(), HiddenPlaces::ALL, "Spotify.exe", false, false).is_empty(), "a Store app by the program name people know");
     }
 }
 
@@ -854,6 +886,55 @@ mod tests {
     }
 
     #[test]
+    fn a_store_app_hosted_by_edge_keeps_its_own_place() {
+        const EDGE: &str = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        const PRIME: &str = "AmazonVideo.PrimeVideo_pwbj9vvecjh7j!App";
+        let edge = pin("Microsoft Edge", Some(EDGE), Some("msedge"));
+        let prime = pin("Prime Video", Some(EDGE), Some(PRIME));
+        let prime_window = task(1, EDGE, Some(PRIME));
+        let edge_window = task(2, EDGE, Some("msedge"));
+        let items = merge(&[edge.clone(), prime.clone()], vec![group(vec![prime_window.clone()]), group(vec![edge_window.clone()])], 0);
+        let a = apps(&items);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].windows, vec![2], "Edge keeps its own window");
+        assert_eq!(a[1].windows, vec![1], "the Store app has its window");
+        let items = merge(&[edge], vec![group(vec![prime_window])], 0);
+        let a = apps(&items);
+        assert_eq!(a.len(), 2, "the Store app stands on its own when only Edge is pinned");
+        assert!(a[0].windows.is_empty(), "the Edge pin stays empty");
+        assert_eq!(a[1].windows, vec![1]);
+        let items = merge(&[prime], vec![group(vec![edge_window])], 0);
+        let a = apps(&items);
+        assert_eq!(a.len(), 2, "Edge stands on its own when only the Store app is pinned");
+        assert!(a[0].windows.is_empty(), "the Store app pin stays empty");
+        assert_eq!(a[1].windows, vec![2]);
+    }
+
+    #[test]
+    fn a_pinned_store_app_takes_its_window_under_another_id_of_the_same_package() {
+        // Issue 2524: ChatGPT pinned shows no running mark and a second ChatGPT icon stands apart. Its pinned shortcut and its
+        // running window name two entries of one package (the package renamed when the app was unified under OpenAI.Codex), so the
+        // ids differ and, since #2400, the shared program could not join them either: the same package is the same app.
+        const CHATGPT_EXE: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        const PINNED: &str = "OpenAI.ChatGPT_2p2nqsd0c76g0!ChatGPT";
+        const RUNNING: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
+        let chatgpt = pin("ChatGPT", Some(CHATGPT_EXE), Some(PINNED));
+        let window = task(1, CHATGPT_EXE, Some(RUNNING));
+        assert!(pin_matches(&chatgpt, &window.group(), std::slice::from_ref(&window)), "another entry of the same package is this app");
+        let items = merge(&[chatgpt.clone()], vec![group(vec![window])], 0);
+        let a = apps(&items);
+        assert_eq!(a.len(), 1, "one ChatGPT, not a pin and a second icon");
+        assert_eq!(a[0].windows, vec![1], "the pin carries the running mark");
+        assert!(a[0].pinned && a[0].running());
+        // another package on the same program is still another app (issue 2391's rule is untouched)
+        let other_window = task(2, CHATGPT_EXE, Some("AmazonVideo.PrimeVideo_pwbj9vvecjh7j!App"));
+        assert!(!pin_matches(&chatgpt, &other_window.group(), std::slice::from_ref(&other_window)), "a different package never joins by program");
+        // and a window naming no package id at all still does not join a packaged pin by program
+        let plain_window = task(3, CHATGPT_EXE, None);
+        assert!(!pin_matches(&chatgpt, &plain_window.group(), std::slice::from_ref(&plain_window)), "no package on the window: the host program alone is not this app");
+    }
+
+    #[test]
     fn an_installed_site_whose_window_names_no_command_is_known_by_its_id() {
         // Measured: Chrome's "Orbit" app window sets its AppUserModelID only (no relaunch command, name or icon). By its program it
         // was "Chrome" with Chrome's icon; the shell's apps folder knows the id from the app's Start menu shortcut.
@@ -1007,6 +1088,8 @@ mod tests {
     fn places_know_their_icon_and_open_argument() {
         assert_eq!(Place::RecycleBin.open_argument(), "shell:RecycleBinFolder");
         assert!(!Place::Downloads.open_argument().is_empty());
+        assert_eq!(Place::TaskManager.open_argument(), "taskmgr");
         assert!(matches!(Place::RecycleBin.icon_source(), IconSource::Shell(_)));
+        assert!(matches!(Place::TaskManager.icon_source(), IconSource::File(_)));
     }
 }
